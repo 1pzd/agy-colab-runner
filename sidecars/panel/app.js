@@ -1,7 +1,7 @@
 /**
  * Colab Runner 侧边栏可视化面板前端交互逻辑（纯原生 DOM，无第三方依赖）。
  */
-
+(() => {
 const state = {
   connected: false,
   status: null,
@@ -40,6 +40,9 @@ const els = {
   jobCmdInput: document.getElementById("jobCmdInput"),
   syncLocalInput: document.getElementById("syncLocalInput"),
   syncRemoteInput: document.getElementById("syncRemoteInput"),
+  datasetDriveInput: document.getElementById("datasetDriveInput"),
+  datasetModeSelect: document.getElementById("datasetModeSelect"),
+  datasetLocalInput: document.getElementById("datasetLocalInput"),
   startJobBtn: document.getElementById("startJobBtn"),
   savePresetBtn: document.getElementById("savePresetBtn"),
   presetCount: document.getElementById("presetCount"),
@@ -64,6 +67,9 @@ const els = {
   browsePathInput: document.getElementById("browsePathInput"),
   browseGoBtn: document.getElementById("browseGoBtn"),
   filesList: document.getElementById("filesList"),
+  driveScanRootInput: document.getElementById("driveScanRootInput"),
+  scanDriveBtn: document.getElementById("scanDriveBtn"),
+  driveDatasetsList: document.getElementById("driveDatasetsList"),
   execForm: document.getElementById("execForm"),
   execCwdInput: document.getElementById("execCwdInput"),
   execCmdInput: document.getElementById("execCmdInput"),
@@ -74,8 +80,15 @@ const els = {
 
 // ==================== 基础请求与提示 ====================
 
+function hostFetch(path, options) {
+  if (typeof window.sidecar?.fetch === "function") {
+    return window.sidecar.fetch(path, options);
+  }
+  return fetch(path, options);
+}
+
 async function apiGet(path) {
-  const res = await fetch(path, { method: "GET", cache: "no-store" });
+  const res = await hostFetch(path, { method: "GET", cache: "no-store" });
   const data = await res.json();
   if (data && data.ok === false) {
     throw new Error(data.error || "请求失败");
@@ -84,7 +97,7 @@ async function apiGet(path) {
 }
 
 async function apiPost(path, body = {}) {
-  const res = await fetch(path, {
+  const res = await hostFetch(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -282,6 +295,9 @@ function renderPresets(presets) {
       els.jobCmdInput.value = preset.command || "";
       els.syncLocalInput.value = preset.local_sync_path || "";
       els.syncRemoteInput.value = preset.remote_sync_path || "";
+      els.datasetDriveInput.value = preset.dataset_drive_path || "";
+      els.datasetModeSelect.value = preset.dataset_mode || "env_only";
+      els.datasetLocalInput.value = preset.dataset_local_path || "";
       showToast(`已填入预设「${preset.name}」`);
     });
 
@@ -304,8 +320,9 @@ function renderPresets(presets) {
 
     const code = document.createElement("div");
     code.className = "item-code";
-    const syncNote = preset.local_sync_path ? ` · 同步: ${preset.local_sync_path}` : "";
-    code.textContent = `[${preset.cwd || "/content"}] ${preset.command}${syncNote}`;
+    const syncNote = preset.local_sync_path ? ` · 代码: ${preset.local_sync_path}` : "";
+    const dsNote = preset.dataset_drive_path ? ` · 数据集(${preset.dataset_mode || "env_only"}): ${preset.dataset_drive_path}` : "";
+    code.textContent = `[${preset.cwd || "/content"}] ${preset.command}${syncNote}${dsNote}`;
 
     card.append(top, code);
     els.presetsList.appendChild(card);
@@ -464,16 +481,29 @@ async function fetchSelectedLogs(incremental = true) {
 
 // ==================== 启动训练 & 预设 ====================
 
-async function launchTraining({ name, command, cwd, sync_local_path, sync_remote_path }) {
+async function launchTraining({
+  name,
+  command,
+  cwd,
+  sync_local_path,
+  sync_remote_path,
+  dataset_drive_path,
+  dataset_local_path,
+  dataset_mode,
+}) {
   const res = await apiPost("/api/jobs/start", {
     name,
     command,
     cwd: cwd || "/content",
     sync_local_path,
     sync_remote_path,
+    dataset_drive_path,
+    dataset_local_path,
+    dataset_mode,
   });
   const job = res.job;
-  showToast(`已启动训练任务「${job.name}」`);
+  const dsTip = res.datasetResult?.resolved_path ? `（$DATASET_DIR=${res.datasetResult.resolved_path}）` : "";
+  showToast(`已启动训练任务「${job.name}」${dsTip}`);
   await refreshState();
   await selectJobForLogs(job.job_id, job.name);
 }
@@ -486,9 +516,112 @@ async function launchFromPreset(preset) {
       cwd: preset.cwd,
       sync_local_path: preset.local_sync_path,
       sync_remote_path: preset.remote_sync_path,
+      dataset_drive_path: preset.dataset_drive_path,
+      dataset_local_path: preset.dataset_local_path,
+      dataset_mode: preset.dataset_mode,
     });
   } catch (err) {
     showToast(`启动预设失败: ${err.message}`, "err");
+  }
+}
+
+function switchTab(target) {
+  document.querySelectorAll(".tab-btn").forEach((b) => {
+    const isActive = b.dataset.tab === target;
+    b.classList.toggle("active", isActive);
+    b.setAttribute("aria-selected", String(isActive));
+  });
+  document.querySelectorAll(".tab-panel").forEach((panel) => {
+    panel.classList.toggle("active", panel.id === `tab-${target}`);
+  });
+  if (target === "files" && state.connected && els.filesList.children.length === 0) {
+    void browseRemoteDir(state.currentBrowsePath);
+  }
+}
+
+async function scanDrive() {
+  if (!state.connected) {
+    showToast("请先连接 Colab", "err");
+    return;
+  }
+  const root = els.driveScanRootInput.value.trim() || "/content/drive/MyDrive";
+  els.scanDriveBtn.disabled = true;
+  clearChildren(els.driveDatasetsList);
+  try {
+    const res = await apiPost("/api/drive/datasets", { root });
+    if (!res.mounted) {
+      const tip = document.createElement("div");
+      tip.className = "muted-text";
+      tip.textContent = res.message || "Google Drive 尚未挂载或目录不存在";
+      els.driveDatasetsList.appendChild(tip);
+      return;
+    }
+    const items = Array.isArray(res.items) ? res.items : [];
+    if (items.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "muted-text";
+      empty.textContent = `在 ${res.root} 下未扫描到常见数据集文件或目录`;
+      els.driveDatasetsList.appendChild(empty);
+      return;
+    }
+
+    for (const item of items) {
+      const card = document.createElement("div");
+      card.className = "list-item";
+
+      const top = document.createElement("div");
+      top.className = "item-top";
+      const title = document.createElement("span");
+      title.className = "item-title";
+      const kindLabel = item.kind === "archive" ? "[压缩包]" : item.kind === "dir" ? "[目录]" : "[数据]";
+      const sizeInfo = item.kind === "dir" ? `${item.child_count ?? 0} 项` : formatBytes(item.size_bytes);
+      title.textContent = `${kindLabel} ${item.name} (${sizeInfo})`;
+
+      const actions = document.createElement("div");
+      actions.className = "inline-actions";
+
+      const useBtn = document.createElement("button");
+      useBtn.type = "button";
+      useBtn.className = "btn btn-primary btn-xs";
+      useBtn.textContent = "设为训练数据集";
+      useBtn.addEventListener("click", () => {
+        els.datasetDriveInput.value = item.path;
+        els.datasetModeSelect.value = item.kind === "archive" ? "extract" : "env_only";
+        switchTab("jobs");
+        showToast(`已绑定数据集 ${item.name}，可在训练表单查看`);
+      });
+
+      const prepBtn = document.createElement("button");
+      prepBtn.type = "button";
+      prepBtn.className = "btn btn-secondary btn-xs";
+      prepBtn.textContent = item.kind === "archive" ? "解压到本地" : "软链到本地";
+      prepBtn.addEventListener("click", async () => {
+        prepBtn.disabled = true;
+        try {
+          const mode = item.kind === "archive" ? "extract" : "symlink";
+          const prep = await apiPost("/api/drive/prepare", { drive_path: item.path, mode });
+          showToast(prep.detail || `已准备到 ${prep.resolved_path}`);
+        } catch (err) {
+          showToast(err.message, "err");
+        } finally {
+          prepBtn.disabled = false;
+        }
+      });
+
+      actions.append(useBtn, prepBtn);
+      top.append(title, actions);
+
+      const pathLine = document.createElement("div");
+      pathLine.className = "item-code";
+      pathLine.textContent = item.path;
+
+      card.append(top, pathLine);
+      els.driveDatasetsList.appendChild(card);
+    }
+  } catch (err) {
+    showToast(err.message, "err");
+  } finally {
+    els.scanDriveBtn.disabled = false;
   }
 }
 
@@ -615,19 +748,12 @@ els.disconnectBtn.addEventListener("click", async () => {
 // 页签切换
 document.querySelectorAll(".tab-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
-    const target = btn.dataset.tab;
-    document.querySelectorAll(".tab-btn").forEach((b) => {
-      const isActive = b.dataset.tab === target;
-      b.classList.toggle("active", isActive);
-      b.setAttribute("aria-selected", String(isActive));
-    });
-    document.querySelectorAll(".tab-panel").forEach((panel) => {
-      panel.classList.toggle("active", panel.id === `tab-${target}`);
-    });
-    if (target === "files" && state.connected && els.filesList.children.length === 0) {
-      void browseRemoteDir(state.currentBrowsePath);
-    }
+    switchTab(btn.dataset.tab);
   });
+});
+
+els.scanDriveBtn.addEventListener("click", () => {
+  void scanDrive();
 });
 
 // 训练表单提交
@@ -641,6 +767,9 @@ els.jobForm.addEventListener("submit", async (evt) => {
       cwd: els.jobCwdInput.value.trim(),
       sync_local_path: els.syncLocalInput.value.trim(),
       sync_remote_path: els.syncRemoteInput.value.trim(),
+      dataset_drive_path: els.datasetDriveInput.value.trim(),
+      dataset_local_path: els.datasetLocalInput.value.trim(),
+      dataset_mode: els.datasetModeSelect.value,
     });
   } catch (err) {
     showToast(err.message, "err");
@@ -657,6 +786,9 @@ els.savePresetBtn.addEventListener("click", async () => {
       command: els.jobCmdInput.value.trim(),
       local_sync_path: els.syncLocalInput.value.trim(),
       remote_sync_path: els.syncRemoteInput.value.trim(),
+      dataset_drive_path: els.datasetDriveInput.value.trim(),
+      dataset_local_path: els.datasetLocalInput.value.trim(),
+      dataset_mode: els.datasetModeSelect.value,
     });
     renderPresets(res.presets);
     showToast(`已保存预设「${res.preset.name}」`);
@@ -780,3 +912,4 @@ setInterval(() => {
 
 // 初始化加载
 void refreshState();
+})();

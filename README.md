@@ -29,7 +29,10 @@ git clone https://github.com/1pzd/agy-colab-runner.git "$env:USERPROFILE\.gemini
 ### 方式一：直接在顶部工具栏或侧边栏操作（推荐）
 1. 点击顶部工具栏 **SlashDeck 左侧的 Colab Runner 图标**（或按快捷键 `Alt + G`，也可以从侧边栏 `+` 菜单打开 **Colab Runner**）。
 2. 在「连接设置」页签点击「一键复制引导脚本」，粘贴到 Google Colab 代码单元格中运行。
-3. 复制 Colab 输出的整行 `URL=... Token=...` 贴入「智能粘贴」框并点击「连接 Colab」，即可保存训练预设、一键启动训练并实时查看日志。
+3. 复制 Colab 输出的整行 `URL=... Token=...` 贴入「智能粘贴」框并点击「连接 Colab」。
+4. **本地代码 + Google Drive 数据集一键训练**：
+   - 在「文件同步」页签点击「扫描 Drive 数据集」，可一键将 Drive 数据集设为训练绑定数据集（支持直接读取、软链、拷贝或自动解压 `.zip`/`.tar.gz` 到 Colab SSD）。
+   - 在「训练任务」表单填写本地代码同步路径 + Drive 数据集并「存为预设」，训练启动时会自动同步本地代码、准备数据集，并注入环境变量 `$DATASET_DIR` 与 `$DRIVE_DATASET_PATH`。
 
 ### 方式二：通过对话控制
 1. 在 Antigravity 中说：`帮我连接 Google Colab`。

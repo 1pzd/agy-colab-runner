@@ -32,8 +32,11 @@ description: 在 Antigravity 中连接、控制与监控 Google Colab 远程 GPU
   - 上传目录时会自动打包 `.tar.gz` 并在远端解压，默认排除 `.git`、`node_modules`、`__pycache__`、`.venv` 等；若本地有大型 `.pt`/`.safetensors`/数据集目录，务必通过 `exclude` 排除（单次上传上限 50MB）。
 - **模式 B：Git 仓库拉取（适合开源仓库或已有远程仓库）**
   - 使用 `colab_exec({ command: "git clone ... || (cd repo && git pull)" })`。
-- **模式 C：Google Drive 路径读写（适合大型数据集、模型权重、长期持久化产物）**
-  - 直接在命令参数或脚本路径中使用 `/content/drive/MyDrive/...`，用 `colab_list_files` 或 `colab_exec` 检查目录内容。
+- **模式 C：Google Drive 数据集与持久化产物（适合「本地训练代码 + Drive 数据集」工作流）**
+  - 使用 `colab_scan_drive_datasets({ root: "/content/drive/MyDrive" })` 扫描 Drive 中的数据集目录、`.zip`/`.tar.gz` 压缩包与数据文件（`.parquet`/`.csv`/`.jsonl`/`.pt` 等）。
+  - 使用 `colab_prepare_dataset({ drive_path, target_path, mode })` 准备数据集：支持直接读取（`env_only`）、软链到 `/content/data`（`symlink`）、拷贝到本地 SSD 加速（`copy`）或安全解压压缩包（`extract`）。
+  - 在侧边栏面板或顶栏控制台的「训练任务」中绑定 Drive 数据集后，启动训练会自动注入环境变量 `$DATASET_DIR`（准备后的最终目录/文件路径）和 `$DRIVE_DATASET_PATH`（原始 Drive 路径），训练脚本直接读取 `os.environ["DATASET_DIR"]` 即可。
+  - 若通过对话调用 `colab_start_job`，也可以手动传入 `env: { DATASET_DIR: ... }`。
 
 ## 4. 训练任务生命周期管理（关键规范）
 

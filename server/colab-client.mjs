@@ -377,6 +377,40 @@ export async function listFiles({ remote_path, max_entries } = {}) {
   );
 }
 
+export async function scanDriveDatasets({ root, max_depth, max_items } = {}) {
+  const conn = await loadConnection();
+  return requestBridge(
+    conn,
+    "POST",
+    "/drive/datasets",
+    {
+      root: root || "/content/drive/MyDrive",
+      max_depth,
+      max_items,
+    },
+    45_000
+  );
+}
+
+export async function prepareDriveDataset({ drive_path, target_path, mode } = {}) {
+  const conn = await loadConnection();
+  const drivePath = String(drive_path || "").trim();
+  if (!drivePath) {
+    throw new Error("drive_path 不能为空");
+  }
+  return requestBridge(
+    conn,
+    "POST",
+    "/drive/prepare_dataset",
+    {
+      drive_path: drivePath,
+      target_path,
+      mode: mode || "env_only",
+    },
+    300_000
+  );
+}
+
 export async function startJob({ name, command, cwd, env } = {}) {
   const conn = await loadConnection();
   const jobName = String(name || "").trim();
@@ -454,6 +488,9 @@ export async function savePreset({
   command,
   local_sync_path,
   remote_sync_path,
+  dataset_drive_path,
+  dataset_local_path,
+  dataset_mode,
 } = {}) {
   const presetName = String(name || "").trim();
   const presetCommand = String(command || "").trim();
@@ -472,6 +509,9 @@ export async function savePreset({
     command: presetCommand,
     local_sync_path: String(local_sync_path || "").trim(),
     remote_sync_path: String(remote_sync_path || "").trim(),
+    dataset_drive_path: String(dataset_drive_path || "").trim(),
+    dataset_local_path: String(dataset_local_path || "").trim(),
+    dataset_mode: String(dataset_mode || "").trim() || "env_only",
     updatedAt: now,
   };
 

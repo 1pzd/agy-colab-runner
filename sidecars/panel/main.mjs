@@ -22,7 +22,9 @@ import {
   listFiles,
   listJobs,
   loadPresets,
+  prepareDriveDataset,
   savePreset,
+  scanDriveDatasets,
   startJob,
   stopJob,
   uploadPath,
@@ -107,6 +109,7 @@ async function handleAction(action, body = {}, onStateChanged = null) {
 
     case "startJob": {
       let syncResult = null;
+      let datasetResult = null;
       const syncLocal = String(body.sync_local_path || "").trim();
       const syncRemote =
         String(body.sync_remote_path || "").trim() ||
@@ -118,16 +121,32 @@ async function handleAction(action, body = {}, onStateChanged = null) {
           remote_path: syncRemote,
         });
       }
+
+      const jobEnv = body.env && typeof body.env === "object" ? { ...body.env } : {};
+      const datasetDrive = String(body.dataset_drive_path || "").trim();
+      if (datasetDrive) {
+        datasetResult = await prepareDriveDataset({
+          drive_path: datasetDrive,
+          target_path: body.dataset_local_path,
+          mode: body.dataset_mode || "env_only",
+        });
+        if (datasetResult?.resolved_path) {
+          jobEnv.DATASET_DIR = datasetResult.resolved_path;
+        }
+        jobEnv.DRIVE_DATASET_PATH = datasetDrive;
+      }
+
       const job = await startJob({
         name: body.name,
         command: body.command,
         cwd: body.cwd,
-        env: body.env,
+        env: Object.keys(jobEnv).length > 0 ? jobEnv : undefined,
       });
       await onStateChanged?.();
       return {
         ok: true,
         syncResult,
+        datasetResult,
         job,
       };
     }
@@ -168,6 +187,12 @@ async function handleAction(action, body = {}, onStateChanged = null) {
         ...(await listFiles(body)),
       };
 
+    case "scanDriveDatasets":
+      return scanDriveDatasets(body);
+
+    case "prepareDriveDataset":
+      return prepareDriveDataset(body);
+
     case "savePreset": {
       const res = await savePreset(body);
       await onStateChanged?.();
@@ -198,6 +223,8 @@ function createApiRoutes(onStateChanged = null) {
     { method: "POST", path: "/api/upload", handler: (b) => handleAction("upload", b, onStateChanged) },
     { method: "POST", path: "/api/download", handler: (b) => handleAction("download", b, onStateChanged) },
     { method: "POST", path: "/api/files/list", handler: (b) => handleAction("listFiles", b, onStateChanged) },
+    { method: "POST", path: "/api/drive/datasets", handler: (b) => handleAction("scanDriveDatasets", b, onStateChanged) },
+    { method: "POST", path: "/api/drive/prepare", handler: (b) => handleAction("prepareDriveDataset", b, onStateChanged) },
     { method: "POST", path: "/api/presets/save", handler: (b) => handleAction("savePreset", b, onStateChanged) },
     { method: "POST", path: "/api/presets/delete", handler: (b) => handleAction("deletePreset", b, onStateChanged) },
   ];

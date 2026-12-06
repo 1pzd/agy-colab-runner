@@ -13,6 +13,8 @@ import {
   getStatus,
   listFiles,
   listJobs,
+  prepareDriveDataset,
+  scanDriveDatasets,
   startJob,
   stopJob,
   uploadPath,
@@ -230,6 +232,54 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "colab_scan_drive_datasets",
+    description:
+      "扫描 Google Drive 挂载目录（默认 /content/drive/MyDrive）下的数据集目录、压缩包与数据文件。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        root: {
+          type: "string",
+          description: "扫描起点目录，默认 /content/drive/MyDrive",
+        },
+        max_depth: {
+          type: "number",
+          description: "最大扫描深度，默认 3（范围 1~6）",
+        },
+        max_items: {
+          type: "number",
+          description: "最多返回条数，默认 120",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "colab_prepare_dataset",
+    description:
+      "将 Google Drive 上的数据集准备好供 Colab 训练读取：支持直接读取（env_only）、软链到 /content/data（symlink）、拷贝到本地 SSD（copy）或解压 .zip/.tar.gz（extract）。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        drive_path: {
+          type: "string",
+          description: "Google Drive 上的数据集文件、压缩包或目录路径",
+        },
+        target_path: {
+          type: "string",
+          description: "可选目标路径，留空自动放置到 /content/data/<名称>",
+        },
+        mode: {
+          type: "string",
+          enum: ["env_only", "symlink", "copy", "extract"],
+          description: "准备模式：env_only / symlink / copy / extract",
+        },
+      },
+      required: ["drive_path"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 function formatJsonResult(obj) {
@@ -294,6 +344,12 @@ async function handleToolCall(name, args = {}) {
 
     case "colab_stop_job":
       return formatJsonResult(await stopJob(args));
+
+    case "colab_scan_drive_datasets":
+      return formatJsonResult(await scanDriveDatasets(args));
+
+    case "colab_prepare_dataset":
+      return formatJsonResult(await prepareDriveDataset(args));
 
     default:
       throw new Error(`未知工具: ${name}`);

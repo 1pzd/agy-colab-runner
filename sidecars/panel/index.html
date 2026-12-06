@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
   <title>Colab Runner</title>
+  <script src="/preload.js"></script>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -127,6 +128,31 @@
             </div>
           </details>
 
+          <details class="sub-details">
+            <summary>可选：绑定 Google Drive 数据集（自动注入 <code>$DATASET_DIR</code>）</summary>
+            <div class="sub-details-body stack-list">
+              <div class="grid-2">
+                <div class="field">
+                  <label for="datasetDriveInput">Drive 数据集路径</label>
+                  <input id="datasetDriveInput" type="text" placeholder="例如 /content/drive/MyDrive/datasets/data.zip">
+                </div>
+                <div class="field">
+                  <label for="datasetModeSelect">读取 / 准备方式</label>
+                  <select id="datasetModeSelect">
+                    <option value="env_only">直接读取 Drive ($DATASET_DIR)</option>
+                    <option value="symlink">软链到 /content/data</option>
+                    <option value="copy">拷贝到 Colab SSD 加速</option>
+                    <option value="extract">解压压缩包到 Colab SSD</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field">
+                <label for="datasetLocalInput">本地目标路径（留空则自动放到 /content/data/&lt;名称&gt;）</label>
+                <input id="datasetLocalInput" type="text" placeholder="/content/data/my_dataset">
+              </div>
+            </div>
+          </details>
+
           <div class="btn-row">
             <button type="submit" id="startJobBtn" class="btn btn-primary">立即启动训练</button>
             <button type="button" id="savePresetBtn" class="btn btn-secondary">存为预设</button>
@@ -173,6 +199,17 @@
 
       <!-- 页签 2：文件同步 -->
       <section id="tab-files" class="tab-panel" role="tabpanel">
+        <section class="card">
+          <div class="card-header-inline">
+            <h2>Google Drive 数据集扫描与准备</h2>
+            <button type="button" id="scanDriveBtn" class="btn btn-primary btn-xs">扫描 Drive 数据集</button>
+          </div>
+          <div class="path-bar">
+            <input id="driveScanRootInput" type="text" value="/content/drive/MyDrive" aria-label="Drive 扫描根目录">
+          </div>
+          <div id="driveDatasetsList" class="file-list scroller"></div>
+        </section>
+
         <form id="uploadForm" class="card form-card">
           <h2>上传本地文件 / 目录到 Colab</h2>
           <div class="grid-2">
@@ -256,6 +293,6 @@
     </main>
   </div>
 
-  <script type="module" src="/app.js"></script>
+  <script src="/app.js"></script>
 </body>
 </html>

@@ -29,6 +29,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -261,6 +262,278 @@ def _safe_extract_tar_gz(raw_bytes: bytes, dest_dir: str) -> int:
                         shutil.copyfileobj(src, dst)
                     extracted_count += 1
     return extracted_count
+
+
+DATASET_ARCHIVE_EXTS = (".zip", ".tar", ".tar.gz", ".tgz")
+DATASET_DATA_EXTS = (
+    ".parquet",
+    ".csv",
+    ".tsv",
+    ".jsonl",
+    ".json",
+    ".h5",
+    ".hdf5",
+    ".npz",
+    ".pt",
+    ".pth",
+    ".bin",
+    ".arrow",
+    ".tfrecord",
+    ".safetensors",
+)
+
+
+def _strip_dataset_ext(filename: str) -> str:
+    lower = filename.lower()
+    for ext in (".tar.gz", ".tgz", ".tar", ".zip"):
+        if lower.endswith(ext):
+            return filename[: -len(ext)] or filename
+    return Path(filename).stem or filename
+
+
+def _scan_drive_datasets(root_dir: str, max_depth: int = 3, max_items: int = 120) -> dict[str, Any]:
+    root_path = Path(os.path.expanduser(root_dir))
+    if not root_path.exists() or not root_path.is_dir():
+        return {
+            "ok": True,
+            "mounted": False,
+            "root": str(root_path),
+            "items": [],
+            "message": "Google Drive 尚未挂载或目录不存在",
+        }
+
+    items: list[dict[str, Any]] = []
+    skip_dirs = {".trash", ".trashes", ".ipynb_checkpoints", "__pycache__", ".git"}
+
+    def walk_dir(current: Path, depth: int) -> None:
+        if len(items) >= max_items:
+            return
+        try:
+            entries = sorted(os.scandir(current), key=lambda e: e.name.lower())
+        except OSError:
+            return
+
+        for entry in entries:
+            if len(items) >= max_items:
+                return
+            name = entry.name
+            if name.startswith(".") or name.lower() in skip_dirs:
+                continue
+            entry_path = Path(entry.path)
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    child_count = 0
+                    has_data_child = False
+                    try:
+                        with os.scandir(entry_path) as sub_it:
+                            for sub in sub_it:
+                                if sub.name.startswith("."):
+                                    continue
+                                child_count += 1
+                                sub_lower = sub.name.lower()
+                                if sub_lower.endswith(DATASET_ARCHIVE_EXTS) or sub_lower.endswith(DATASET_DATA_EXTS):
+                                    has_data_child = True
+                    except OSError:
+                        pass
+
+                    if has_data_child or depth == 1 or "data" in name.lower() or "dataset" in name.lower():
+                        items.append(
+                            {
+                                "name": name,
+                                "path": str(entry_path),
+                                "kind": "dir",
+                                "size_bytes": 0,
+                                "child_count": child_count,
+                            }
+                        )
+                    if depth < max_depth:
+                        walk_dir(entry_path, depth + 1)
+                elif entry.is_file(follow_symlinks=False):
+                    lower = name.lower()
+                    if lower.endswith(DATASET_ARCHIVE_EXTS):
+                        items.append(
+                            {
+                                "name": name,
+                                "path": str(entry_path),
+                                "kind": "archive",
+                                "size_bytes": entry.stat(follow_symlinks=False).st_size,
+                            }
+                        )
+                    elif lower.endswith(DATASET_DATA_EXTS):
+                        items.append(
+                            {
+                                "name": name,
+                                "path": str(entry_path),
+                                "kind": "data_file",
+                                "size_bytes": entry.stat(follow_symlinks=False).st_size,
+                            }
+                        )
+            except OSError:
+                continue
+
+    walk_dir(root_path, 1)
+    return {
+        "ok": True,
+        "mounted": True,
+        "root": str(root_path),
+        "items": items,
+    }
+
+
+def _validate_archive_member(dest_path: Path, raw_name: str) -> Path | None:
+    member_name = raw_name.replace("\\", "/")
+    if not member_name or member_name == ".":
+        return None
+    if member_name.startswith("/") or re.match(r"^[A-Za-z]:", member_name):
+        raise ValueError(f"禁止解压绝对路径成员: {raw_name}")
+    parts = [p for p in member_name.split("/") if p and p != "."]
+    if any(p == ".." for p in parts):
+        raise ValueError(f"禁止路径穿越成员: {raw_name}")
+    if not parts:
+        return None
+    target_path = (dest_path / Path(*parts)).resolve()
+    if target_path != dest_path and dest_path not in target_path.parents:
+        raise ValueError(f"成员路径超出目标目录范围: {raw_name}")
+    return target_path
+
+
+def _safe_extract_zip_file(zip_path: Path, dest_dir: Path) -> int:
+    dest_path = dest_dir.resolve()
+    dest_path.mkdir(parents=True, exist_ok=True)
+    extracted = 0
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        infos = zf.infolist()
+        for info in infos:
+            _validate_archive_member(dest_path, info.filename)
+        for info in infos:
+            target = _validate_archive_member(dest_path, info.filename)
+            if target is None:
+                continue
+            if info.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(info, "r") as src, open(target, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                extracted += 1
+    return extracted
+
+
+def _safe_extract_tar_file(tar_path: Path, dest_dir: Path) -> int:
+    dest_path = dest_dir.resolve()
+    dest_path.mkdir(parents=True, exist_ok=True)
+    extracted = 0
+    with tarfile.open(tar_path, "r:*") as tf:
+        members = tf.getmembers()
+        for member in members:
+            _validate_archive_member(dest_path, member.name)
+            if member.issym() or member.islnk():
+                raise ValueError(f"为保证安全，禁止解压符号/硬链接成员: {member.name}")
+        for member in members:
+            target = _validate_archive_member(dest_path, member.name)
+            if target is None:
+                continue
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+            elif member.isfile():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                src = tf.extractfile(member)
+                if src is not None:
+                    with src, open(target, "wb") as dst:
+                        shutil.copyfileobj(src, dst)
+                    extracted += 1
+    return extracted
+
+
+def _prepare_drive_dataset(
+    drive_path: str, target_path: str | None = None, mode: str = "env_only"
+) -> dict[str, Any]:
+    src = Path(os.path.expanduser(drive_path))
+    if not src.exists():
+        raise FileNotFoundError(f"Drive 数据集路径不存在: {drive_path}")
+
+    clean_mode = str(mode or "env_only").strip().lower()
+    if clean_mode not in ("env_only", "symlink", "copy", "extract"):
+        raise ValueError(f"不支持的数据集准备模式: {clean_mode}")
+
+    if clean_mode == "env_only":
+        return {
+            "ok": True,
+            "mode": "env_only",
+            "drive_path": str(src),
+            "resolved_path": str(src),
+            "detail": "直接读取 Drive 原始路径（$DATASET_DIR 已指向该路径）",
+        }
+
+    default_name = _strip_dataset_ext(src.name) if clean_mode == "extract" else src.name
+    dest = Path(
+        os.path.expanduser(target_path.strip())
+        if target_path and target_path.strip()
+        else str(Path(DEFAULT_WORKSPACE) / "data" / default_name)
+    )
+
+    if clean_mode == "symlink":
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.is_symlink() or dest.is_file():
+            dest.unlink()
+        elif dest.is_dir():
+            shutil.rmtree(dest)
+        try:
+            os.symlink(src, dest, target_is_directory=src.is_dir())
+            return {
+                "ok": True,
+                "mode": "symlink",
+                "drive_path": str(src),
+                "resolved_path": str(dest),
+                "detail": f"已建立软链接: {dest} -> {src}",
+            }
+        except OSError as exc:
+            # Windows 无管理员/开发者模式权限时回退拷贝，确保流程不中断
+            if src.is_dir():
+                shutil.copytree(src, dest, dirs_exist_ok=True)
+            else:
+                shutil.copy2(src, dest)
+            return {
+                "ok": True,
+                "mode": "copy",
+                "drive_path": str(src),
+                "resolved_path": str(dest),
+                "detail": f"系统未允许创建软链接（{exc}），已自动回退为本地拷贝: {dest}",
+            }
+
+    if clean_mode == "copy":
+        if src.is_dir():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(src, dest, dirs_exist_ok=True)
+        else:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest)
+        return {
+            "ok": True,
+            "mode": "copy",
+            "drive_path": str(src),
+            "resolved_path": str(dest),
+            "detail": f"已同步拷贝到本地目录/文件: {dest}",
+        }
+
+    # extract
+    if not src.is_file():
+        raise ValueError(f"extract 模式仅支持压缩包文件: {src}")
+    lower = src.name.lower()
+    if lower.endswith(".zip"):
+        count = _safe_extract_zip_file(src, dest)
+    elif lower.endswith((".tar", ".tar.gz", ".tgz")):
+        count = _safe_extract_tar_file(src, dest)
+    else:
+        raise ValueError(f"暂不支持自动解压该格式（支持 .zip/.tar/.tar.gz/.tgz）: {src.name}")
+    return {
+        "ok": True,
+        "mode": "extract",
+        "drive_path": str(src),
+        "resolved_path": str(dest),
+        "extracted_files": count,
+        "detail": f"已安全解压 {count} 个文件到 {dest}",
+    }
 
 
 def _monitor_job(job_id: str, proc: subprocess.Popen[Any], log_handle: Any) -> None:
@@ -765,6 +1038,23 @@ class BridgeHandler(BaseHTTPRequestHandler):
                         "entries": entries[:max_entries],
                     },
                 )
+                return
+
+            if path == "/drive/datasets":
+                root_dir = str(body.get("root") or "/content/drive/MyDrive").strip()
+                max_depth = max(1, min(int(body.get("max_depth", 3)), 6))
+                max_items = max(1, min(int(body.get("max_items", 120)), 500))
+                self._send_json(200, _scan_drive_datasets(root_dir, max_depth=max_depth, max_items=max_items))
+                return
+
+            if path == "/drive/prepare_dataset":
+                drive_path = str(body.get("drive_path") or "").strip()
+                if not drive_path:
+                    self._send_json(400, {"error": "drive_path 不能为空"})
+                    return
+                target_path = body.get("target_path")
+                mode = str(body.get("mode") or "env_only").strip()
+                self._send_json(200, _prepare_drive_dataset(drive_path, target_path, mode))
                 return
 
             self._send_json(404, {"error": f"未知接口: {path}"})

@@ -558,13 +558,13 @@
         .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 7px; }
         .field { display: flex; flex-direction: column; gap: 3px; }
         .field label { font-size: 11px; color: var(--sd-muted); }
-        .input-box, .textarea-box {
+        .input-box, .select-box, .textarea-box {
           width: 100%; padding: 6px 9px; border-radius: 8px;
           border: 1px solid var(--sd-border); background: var(--sd-input-bg); color: var(--sd-fg);
           font-size: 12px; font-family: inherit; outline: none;
         }
         .textarea-box { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; resize: vertical; }
-        .input-box:focus, .textarea-box:focus { border-color: var(--sd-accent); }
+        .input-box:focus, .select-box:focus, .textarea-box:focus { border-color: var(--sd-accent); }
         .btn-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
         .act-btn {
           height: 26px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--sd-border);
@@ -677,6 +677,25 @@
                   <input class="input-box" id="cr-sync-remote" type="text" placeholder="/content/my-train" />
                 </div>
               </div>
+              <div class="grid-2">
+                <div class="field">
+                  <label>可选：Google Drive 数据集（自动注入 $DATASET_DIR）</label>
+                  <input class="input-box" id="cr-ds-drive" type="text" placeholder="/content/drive/MyDrive/datasets/data.zip" />
+                </div>
+                <div class="field">
+                  <label>数据集准备方式</label>
+                  <select class="select-box" id="cr-ds-mode">
+                    <option value="env_only">直接读取 Drive ($DATASET_DIR)</option>
+                    <option value="symlink">软链到 /content/data</option>
+                    <option value="copy">拷贝到 Colab SSD 加速</option>
+                    <option value="extract">解压压缩包到 Colab SSD</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field">
+                <label>数据集本地目标路径（留空则自动放到 /content/data/&lt;名称&gt;）</label>
+                <input class="input-box" id="cr-ds-local" type="text" placeholder="/content/data/my_dataset" />
+              </div>
               <div class="btn-row">
                 <button type="submit" class="act-btn primary" id="cr-start-job-btn">立即启动训练</button>
                 <button type="button" class="act-btn" id="cr-save-preset-btn">存为预设</button>
@@ -717,6 +736,17 @@
 
           <!-- Tab 2: 文件同步 -->
           <div class="tab-panel" id="panel-files">
+            <div class="card">
+              <div class="card-head">
+                <span class="card-title">Google Drive 数据集扫描与准备</span>
+                <button type="button" class="act-btn primary sm" id="cr-drive-scan-btn">扫描 Drive 数据集</button>
+              </div>
+              <div class="path-bar">
+                <input class="input-box" id="cr-drive-root" type="text" value="/content/drive/MyDrive" />
+              </div>
+              <div class="file-list" id="cr-drive-list"></div>
+            </div>
+
             <form class="card" id="cr-upload-form">
               <span class="card-title">上传本地文件 / 目录到 Colab</span>
               <div class="grid-2">
@@ -944,8 +974,12 @@
           command: $('cr-job-cmd').value.trim(),
           sync_local_path: $('cr-sync-local').value.trim(),
           sync_remote_path: $('cr-sync-remote').value.trim(),
-        });
-        showToast(`已启动训练任务「${res.job.name}」`);
+          dataset_drive_path: $('cr-ds-drive').value.trim(),
+          dataset_mode: $('cr-ds-mode').value,
+          dataset_local_path: $('cr-ds-local').value.trim(),
+        }, 300_000);
+        const dsTip = res.datasetResult?.resolved_path ? `（$DATASET_DIR=${res.datasetResult.resolved_path}）` : '';
+        showToast(`已启动训练任务「${res.job.name}」${dsTip}`);
         await refreshFromHost(false);
         await selectJobForLogs(res.job.job_id, res.job.name);
       } catch (err) {
@@ -963,12 +997,97 @@
           command: $('cr-job-cmd').value.trim(),
           local_sync_path: $('cr-sync-local').value.trim(),
           remote_sync_path: $('cr-sync-remote').value.trim(),
+          dataset_drive_path: $('cr-ds-drive').value.trim(),
+          dataset_mode: $('cr-ds-mode').value,
+          dataset_local_path: $('cr-ds-local').value.trim(),
         });
         state.presets = res.presets || [];
         renderPresets();
         showToast(`已保存预设「${res.preset.name}」`);
       } catch (err) {
         showToast(err.message, true);
+      }
+    });
+
+    $('cr-drive-scan-btn').addEventListener('click', async () => {
+      if (!state.connected) {
+        showToast('请先连接 Colab', true);
+        return;
+      }
+      const btn = $('cr-drive-scan-btn');
+      const listEl = $('cr-drive-list');
+      btn.disabled = true;
+      clearChildren(listEl);
+      try {
+        const res = await callBridge('scanDriveDatasets', {
+          root: $('cr-drive-root').value.trim() || '/content/drive/MyDrive',
+        }, 45_000);
+        if (!res.mounted) {
+          const tip = document.createElement('div');
+          tip.className = 'muted';
+          tip.textContent = res.message || 'Google Drive 尚未挂载或目录不存在';
+          listEl.appendChild(tip);
+          return;
+        }
+        const items = Array.isArray(res.items) ? res.items : [];
+        if (items.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'muted';
+          empty.textContent = `在 ${res.root} 下未扫描到常见数据集文件或目录`;
+          listEl.appendChild(empty);
+          return;
+        }
+        for (const item of items) {
+          const card = document.createElement('div');
+          card.className = 'sub-card';
+          const head = document.createElement('div');
+          head.className = 'card-head';
+          const title = document.createElement('span');
+          title.className = 'card-title';
+          const kindLabel = item.kind === 'archive' ? '[压缩包]' : item.kind === 'dir' ? '[目录]' : '[数据]';
+          const sizeInfo = item.kind === 'dir' ? `${item.child_count ?? 0} 项` : formatBytes(item.size_bytes);
+          title.textContent = `${kindLabel} ${item.name} (${sizeInfo})`;
+
+          const btns = document.createElement('div');
+          btns.className = 'btn-row';
+          const useBtn = document.createElement('button');
+          useBtn.type = 'button';
+          useBtn.className = 'act-btn primary sm';
+          useBtn.textContent = '设为训练数据集';
+          useBtn.addEventListener('click', () => {
+            $('cr-ds-drive').value = item.path;
+            $('cr-ds-mode').value = item.kind === 'archive' ? 'extract' : 'env_only';
+            switchTab('jobs');
+            showToast(`已绑定数据集 ${item.name}`);
+          });
+          const prepBtn = document.createElement('button');
+          prepBtn.type = 'button';
+          prepBtn.className = 'act-btn sm';
+          prepBtn.textContent = item.kind === 'archive' ? '解压到本地' : '软链到本地';
+          prepBtn.addEventListener('click', async () => {
+            prepBtn.disabled = true;
+            try {
+              const mode = item.kind === 'archive' ? 'extract' : 'symlink';
+              const prep = await callBridge('prepareDriveDataset', { drive_path: item.path, mode }, 300_000);
+              showToast(prep.detail || `已准备到 ${prep.resolved_path}`);
+            } catch (err) {
+              showToast(err.message, true);
+            } finally {
+              prepBtn.disabled = false;
+            }
+          });
+          btns.append(useBtn, prepBtn);
+          head.append(title, btns);
+          const line = document.createElement('div');
+          line.className = 'mono-line';
+          line.textContent = item.path;
+          card.append(head, line);
+          listEl.appendChild(card);
+        }
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        btn.disabled = false;
       }
     });
 
@@ -1215,8 +1334,12 @@
             command: preset.command,
             sync_local_path: preset.local_sync_path,
             sync_remote_path: preset.remote_sync_path,
-          });
-          showToast(`已启动预设「${preset.name}」`);
+            dataset_drive_path: preset.dataset_drive_path,
+            dataset_local_path: preset.dataset_local_path,
+            dataset_mode: preset.dataset_mode,
+          }, 300_000);
+          const dsTip = res.datasetResult?.resolved_path ? `（$DATASET_DIR=${res.datasetResult.resolved_path}）` : '';
+          showToast(`已启动预设「${preset.name}」${dsTip}`);
           await refreshFromHost(false);
           await selectJobForLogs(res.job.job_id, res.job.name);
         } catch (err) {
@@ -1234,6 +1357,9 @@
         shadowRoot.getElementById('cr-job-cmd').value = preset.command || '';
         shadowRoot.getElementById('cr-sync-local').value = preset.local_sync_path || '';
         shadowRoot.getElementById('cr-sync-remote').value = preset.remote_sync_path || '';
+        shadowRoot.getElementById('cr-ds-drive').value = preset.dataset_drive_path || '';
+        shadowRoot.getElementById('cr-ds-mode').value = preset.dataset_mode || 'env_only';
+        shadowRoot.getElementById('cr-ds-local').value = preset.dataset_local_path || '';
         showToast(`已填入预设「${preset.name}」`);
       });
 
@@ -1257,8 +1383,9 @@
 
       const line = document.createElement('div');
       line.className = 'mono-line';
-      const syncTag = preset.local_sync_path ? ` · 同步: ${preset.local_sync_path}` : '';
-      line.textContent = `[${preset.cwd || '/content'}] ${preset.command}${syncTag}`;
+      const syncTag = preset.local_sync_path ? ` · 代码: ${preset.local_sync_path}` : '';
+      const dsTag = preset.dataset_drive_path ? ` · 数据集(${preset.dataset_mode || 'env_only'}): ${preset.dataset_drive_path}` : '';
+      line.textContent = `[${preset.cwd || '/content'}] ${preset.command}${syncTag}${dsTag}`;
 
       card.append(head, line);
       listEl.appendChild(card);
