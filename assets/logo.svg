@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <linearGradient id="colabGrad" x1="16" y1="16" x2="112" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F9AB00"/>
+      <stop offset="100%" stop-color="#E37400"/>
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="48" y1="36" x2="92" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+  </defs>
+  <!-- 外圈留白约 10%，保证深浅色主题下高对比度 -->
+  <rect x="14" y="14" width="100" height="100" rx="24" fill="#18181B" stroke="url(#colabGrad)" stroke-width="5"/>
+  <!-- Colab 风格双环交叉弧 -->
+  <path d="M52 40A24 24 0 1 0 52 88" stroke="url(#colabGrad)" stroke-width="9" stroke-linecap="round"/>
+  <path d="M76 40A24 24 0 0 1 76 88" stroke="#FBBF24" stroke-width="9" stroke-linecap="round" opacity="0.9"/>
+  <!-- 终端执行与闪电核心 -->
+  <path d="M68 44L56 66H66L60 84L76 60H66L68 44Z" fill="url(#accentGrad)" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round"/>
+</svg>

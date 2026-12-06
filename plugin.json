@@ -1,0 +1,21 @@
+{
+  "name": "colab-runner",
+  "displayName": "Colab Runner",
+  "version": "1.0.0",
+  "description": "控制 Google Colab 远程 GPU 运行训练任务：上侧边栏快捷按钮（SlashDeck 左侧）、浮动控制面板、一键桥接隧道、代码同步与实时训练日志。",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "1pzd",
+    "url": "https://github.com/1pzd"
+  },
+  "homepage": "https://github.com/1pzd/agy-colab-runner",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/1pzd/agy-colab-runner"
+  },
+  "suggestedPrompts": [
+    "帮我连接 Google Colab 并检查当前 GPU 与 Drive 挂载状态",
+    "把当前项目的训练脚本同步到 Colab 并启动后台训练",
+    "查看 Colab 当前训练任务的实时日志与显存占用"
+  ]
+}

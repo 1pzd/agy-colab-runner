@@ -1,0 +1,18 @@
+{
+  "command": "node",
+  "args": ["main.mjs"],
+  "restart_policy": "always",
+  "display_name": "Colab Runner",
+  "description": "在侧边栏直接连接与控制 Google Colab 远程 GPU：复制引导脚本、查看显存、同步代码、一键启动/停止训练并实时追踪日志。",
+  "has_web_ui": true,
+  "ui_config": {
+    "display_name": "Colab Runner",
+    "views": [
+      {
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
+        "title": "Colab Runner"
+      }
+    ]
+  }
+}
