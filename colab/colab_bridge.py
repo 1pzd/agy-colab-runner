@@ -536,6 +536,30 @@ def _prepare_drive_dataset(
     }
 
 
+def _is_protected_path(target: Path) -> bool:
+    try:
+        resolved = target.resolve()
+    except OSError:
+        resolved = target
+    if resolved == resolved.parent:
+        return True
+    protected_raw = [
+        "/",
+        str(Path.home()),
+        "/content",
+        "/content/drive",
+        "/content/drive/MyDrive",
+        DEFAULT_WORKSPACE,
+    ]
+    for raw in protected_raw:
+        try:
+            if resolved == Path(raw).resolve():
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def _monitor_job(job_id: str, proc: subprocess.Popen[Any], log_handle: Any) -> None:
     try:
         rc = proc.wait()
@@ -1036,6 +1060,97 @@ class BridgeHandler(BaseHTTPRequestHandler):
                         "total_count": len(entries),
                         "truncated": truncated,
                         "entries": entries[:max_entries],
+                    },
+                )
+                return
+
+            if path == "/files/mkdir":
+                remote_path = str(body.get("remote_path") or "").strip()
+                if not remote_path:
+                    self._send_json(400, {"error": "remote_path 不能为空"})
+                    return
+                target = Path(os.path.expanduser(remote_path))
+                target.mkdir(parents=True, exist_ok=True)
+                self._send_json(200, {"ok": True, "remote_path": str(target)})
+                return
+
+            if path == "/files/rename":
+                old_raw = str(body.get("old_path") or "").strip()
+                new_raw = str(body.get("new_path") or "").strip()
+                if not old_raw or not new_raw:
+                    self._send_json(400, {"error": "old_path 与 new_path 均为必填项"})
+                    return
+                old_target = Path(os.path.expanduser(old_raw))
+                new_target = Path(os.path.expanduser(new_raw))
+                if not old_target.exists() and not old_target.is_symlink():
+                    self._send_json(404, {"error": f"源路径不存在: {old_raw}"})
+                    return
+                if _is_protected_path(old_target):
+                    self._send_json(400, {"error": f"为保证安全，禁止重命名受保护目录: {old_raw}"})
+                    return
+                if new_target.exists() or new_target.is_symlink():
+                    self._send_json(400, {"error": f"目标路径已存在: {new_raw}"})
+                    return
+                new_target.parent.mkdir(parents=True, exist_ok=True)
+                os.rename(old_target, new_target)
+                self._send_json(
+                    200,
+                    {"ok": True, "old_path": str(old_target), "new_path": str(new_target)},
+                )
+                return
+
+            if path == "/files/delete":
+                remote_path = str(body.get("remote_path") or "").strip()
+                if not remote_path:
+                    self._send_json(400, {"error": "remote_path 不能为空"})
+                    return
+                target = Path(os.path.expanduser(remote_path))
+                if not target.exists() and not target.is_symlink():
+                    self._send_json(404, {"error": f"路径不存在: {remote_path}"})
+                    return
+                if _is_protected_path(target):
+                    self._send_json(400, {"error": f"为保证安全，禁止删除受保护根目录: {remote_path}"})
+                    return
+                if target.is_symlink() or target.is_file():
+                    target.unlink()
+                elif target.is_dir():
+                    shutil.rmtree(target)
+                else:
+                    self._send_json(400, {"error": f"不支持的路径类型: {remote_path}"})
+                    return
+                self._send_json(200, {"ok": True, "deleted_path": str(target)})
+                return
+
+            if path == "/files/preview":
+                remote_path = str(body.get("remote_path") or "").strip()
+                if not remote_path:
+                    self._send_json(400, {"error": "remote_path 不能为空"})
+                    return
+                max_bytes = max(1024, min(int(body.get("max_bytes", 65536)), 262144))
+                target = Path(os.path.expanduser(remote_path))
+                if not target.exists():
+                    self._send_json(404, {"error": f"文件不存在: {remote_path}"})
+                    return
+                if not target.is_file():
+                    self._send_json(400, {"error": f"仅支持预览普通文件: {remote_path}"})
+                    return
+                size_bytes = target.stat().st_size
+                with open(target, "rb") as fh:
+                    chunk = fh.read(max_bytes + 1)
+                truncated = len(chunk) > max_bytes
+                if truncated:
+                    chunk = chunk[:max_bytes]
+                is_binary = b"\x00" in chunk
+                content = "" if is_binary else chunk.decode("utf-8", errors="replace")
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "remote_path": str(target),
+                        "size_bytes": size_bytes,
+                        "is_binary": is_binary,
+                        "truncated": truncated,
+                        "content": content,
                     },
                 )
                 return

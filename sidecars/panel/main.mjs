@@ -13,6 +13,7 @@ import {
   clearConnection,
   connectColab,
   deletePreset,
+  deleteRemote,
   downloadPath,
   execCommand,
   getBootstrapScript,
@@ -22,7 +23,10 @@ import {
   listFiles,
   listJobs,
   loadPresets,
+  mkdirRemote,
   prepareDriveDataset,
+  previewRemoteFile,
+  renameRemote,
   savePreset,
   scanDriveDatasets,
   startJob,
@@ -187,6 +191,18 @@ async function handleAction(action, body = {}, onStateChanged = null) {
         ...(await listFiles(body)),
       };
 
+    case "mkdir":
+      return mkdirRemote(body);
+
+    case "rename":
+      return renameRemote(body);
+
+    case "deleteFile":
+      return deleteRemote(body);
+
+    case "previewFile":
+      return previewRemoteFile(body);
+
     case "scanDriveDatasets":
       return scanDriveDatasets(body);
 
@@ -223,6 +239,10 @@ function createApiRoutes(onStateChanged = null) {
     { method: "POST", path: "/api/upload", handler: (b) => handleAction("upload", b, onStateChanged) },
     { method: "POST", path: "/api/download", handler: (b) => handleAction("download", b, onStateChanged) },
     { method: "POST", path: "/api/files/list", handler: (b) => handleAction("listFiles", b, onStateChanged) },
+    { method: "POST", path: "/api/files/mkdir", handler: (b) => handleAction("mkdir", b, onStateChanged) },
+    { method: "POST", path: "/api/files/rename", handler: (b) => handleAction("rename", b, onStateChanged) },
+    { method: "POST", path: "/api/files/delete", handler: (b) => handleAction("deleteFile", b, onStateChanged) },
+    { method: "POST", path: "/api/files/preview", handler: (b) => handleAction("previewFile", b, onStateChanged) },
     { method: "POST", path: "/api/drive/datasets", handler: (b) => handleAction("scanDriveDatasets", b, onStateChanged) },
     { method: "POST", path: "/api/drive/prepare", handler: (b) => handleAction("prepareDriveDataset", b, onStateChanged) },
     { method: "POST", path: "/api/presets/save", handler: (b) => handleAction("savePreset", b, onStateChanged) },

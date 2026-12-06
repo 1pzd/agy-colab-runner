@@ -377,6 +377,55 @@ export async function listFiles({ remote_path, max_entries } = {}) {
   );
 }
 
+export async function mkdirRemote({ remote_path } = {}) {
+  const conn = await loadConnection();
+  const remotePath = String(remote_path || "").trim();
+  if (!remotePath) {
+    throw new Error("remote_path 不能为空");
+  }
+  return requestBridge(conn, "POST", "/files/mkdir", { remote_path: remotePath }, 30_000);
+}
+
+export async function renameRemote({ old_path, new_path } = {}) {
+  const conn = await loadConnection();
+  const oldPath = String(old_path || "").trim();
+  const newPath = String(new_path || "").trim();
+  if (!oldPath || !newPath) {
+    throw new Error("old_path 与 new_path 均为必填项");
+  }
+  return requestBridge(
+    conn,
+    "POST",
+    "/files/rename",
+    { old_path: oldPath, new_path: newPath },
+    30_000
+  );
+}
+
+export async function deleteRemote({ remote_path } = {}) {
+  const conn = await loadConnection();
+  const remotePath = String(remote_path || "").trim();
+  if (!remotePath) {
+    throw new Error("remote_path 不能为空");
+  }
+  return requestBridge(conn, "POST", "/files/delete", { remote_path: remotePath }, 30_000);
+}
+
+export async function previewRemoteFile({ remote_path, max_bytes } = {}) {
+  const conn = await loadConnection();
+  const remotePath = String(remote_path || "").trim();
+  if (!remotePath) {
+    throw new Error("remote_path 不能为空");
+  }
+  return requestBridge(
+    conn,
+    "POST",
+    "/files/preview",
+    { remote_path: remotePath, max_bytes },
+    30_000
+  );
+}
+
 export async function scanDriveDatasets({ root, max_depth, max_items } = {}) {
   const conn = await loadConnection();
   return requestBridge(

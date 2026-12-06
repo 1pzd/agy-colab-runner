@@ -85,7 +85,7 @@
     <!-- 主工作区页签 -->
     <nav class="tabs" role="tablist" aria-label="功能页签">
       <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="jobs">训练任务</button>
-      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="files">文件同步</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="files">Drive 文件</button>
       <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="exec">快捷终端</button>
     </nav>
 
@@ -197,21 +197,66 @@
         </section>
       </section>
 
-      <!-- 页签 2：文件同步 -->
+      <!-- 页签 2：Drive 文件管理器 -->
       <section id="tab-files" class="tab-panel" role="tabpanel">
         <section class="card">
           <div class="card-header-inline">
-            <h2>Google Drive 数据集扫描与准备</h2>
-            <button type="button" id="scanDriveBtn" class="btn btn-primary btn-xs">扫描 Drive 数据集</button>
+            <h2>Google Drive / 远端文件管理器</h2>
+            <div class="inline-actions">
+              <button type="button" class="btn btn-ghost btn-xs quick-dir-btn" data-path="/content/drive/MyDrive">MyDrive</button>
+              <button type="button" class="btn btn-ghost btn-xs quick-dir-btn" data-path="/content">/content</button>
+              <button type="button" class="btn btn-ghost btn-xs quick-dir-btn" data-path="/content/data">/content/data</button>
+              <button type="button" id="mkdirOpenBtn" class="btn btn-secondary btn-xs">新建文件夹</button>
+              <button type="button" id="browseRefreshBtn" class="btn btn-ghost btn-xs">刷新</button>
+            </div>
           </div>
+
+          <div id="driveMountNotice" class="muted-text hidden"></div>
+          <div id="breadcrumbsBar" class="breadcrumbs"></div>
+
           <div class="path-bar">
-            <input id="driveScanRootInput" type="text" value="/content/drive/MyDrive" aria-label="Drive 扫描根目录">
+            <button type="button" id="parentDirBtn" class="btn btn-ghost btn-xs">上级</button>
+            <input id="browsePathInput" type="text" value="/content/drive/MyDrive" aria-label="远端目录路径">
+            <button type="button" id="browseGoBtn" class="btn btn-secondary btn-xs">进入</button>
           </div>
-          <div id="driveDatasetsList" class="file-list scroller"></div>
+
+          <div class="field">
+            <input id="fileFilterInput" type="text" placeholder="筛选当前目录文件名..." aria-label="筛选文件名">
+          </div>
+
+          <!-- 内联新建/重命名/删除确认条（不依赖 window.prompt/confirm） -->
+          <div id="fileActionBar" class="inline-action-bar hidden">
+            <span id="fileActionLabel" class="muted-text"></span>
+            <input id="fileActionInput" type="text" class="hidden" placeholder="输入名称">
+            <div class="inline-actions">
+              <button type="button" id="fileActionConfirmBtn" class="btn btn-primary btn-xs">确认</button>
+              <button type="button" id="fileActionCancelBtn" class="btn btn-ghost btn-xs">取消</button>
+            </div>
+          </div>
+
+          <div id="filesList" class="file-list scroller"></div>
+        </section>
+
+        <!-- 内联文件预览卡片 -->
+        <section id="filePreviewCard" class="card hidden">
+          <div class="card-header-inline">
+            <div>
+              <h2 id="filePreviewTitle">文件预览</h2>
+              <div id="filePreviewMeta" class="muted-text"></div>
+            </div>
+            <div class="inline-actions">
+              <button type="button" id="filePreviewCopyBtn" class="btn btn-ghost btn-xs">复制内容</button>
+              <button type="button" id="filePreviewCloseBtn" class="btn btn-ghost btn-xs">关闭</button>
+            </div>
+          </div>
+          <pre id="filePreviewOutput" class="terminal-box scroller"></pre>
         </section>
 
         <form id="uploadForm" class="card form-card">
-          <h2>上传本地文件 / 目录到 Colab</h2>
+          <div class="card-header-inline">
+            <h2>上传本地文件 / 目录到 Colab</h2>
+            <button type="button" id="useCurrentDirUploadBtn" class="btn btn-ghost btn-xs">填入当前目录</button>
+          </div>
           <div class="grid-2">
             <div class="field">
               <label for="uploadLocalInput">本地路径</label>
@@ -246,18 +291,13 @@
 
         <section class="card">
           <div class="card-header-inline">
-            <h2>远端文件浏览</h2>
-            <div class="inline-actions">
-              <button type="button" class="btn btn-ghost btn-xs quick-dir-btn" data-path="/content">/content</button>
-              <button type="button" class="btn btn-ghost btn-xs quick-dir-btn" data-path="/content/drive/MyDrive">Drive</button>
-            </div>
+            <h2>Google Drive 数据集快速扫描</h2>
+            <button type="button" id="scanDriveBtn" class="btn btn-secondary btn-xs">扫描数据集</button>
           </div>
           <div class="path-bar">
-            <button type="button" id="parentDirBtn" class="btn btn-ghost btn-xs">上级</button>
-            <input id="browsePathInput" type="text" value="/content" aria-label="远端目录路径">
-            <button type="button" id="browseGoBtn" class="btn btn-secondary btn-xs">进入</button>
+            <input id="driveScanRootInput" type="text" value="/content/drive/MyDrive" aria-label="Drive 扫描根目录">
           </div>
-          <div id="filesList" class="file-list scroller"></div>
+          <div id="driveDatasetsList" class="file-list scroller"></div>
         </section>
       </section>
 

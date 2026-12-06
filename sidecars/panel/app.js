@@ -9,7 +9,11 @@ const state = {
   presets: [],
   selectedJobId: null,
   logOffset: -1,
-  currentBrowsePath: "/content",
+  currentBrowsePath: "/content/drive/MyDrive",
+  currentBrowseEntries: [],
+  fileFilterQuery: "",
+  hasInitializedBrowse: false,
+  pendingFileAction: null,
   hasAutoCollapsedConn: false,
   toastTimer: null,
 };
@@ -66,7 +70,24 @@ const els = {
   parentDirBtn: document.getElementById("parentDirBtn"),
   browsePathInput: document.getElementById("browsePathInput"),
   browseGoBtn: document.getElementById("browseGoBtn"),
+  browseRefreshBtn: document.getElementById("browseRefreshBtn"),
+  mkdirOpenBtn: document.getElementById("mkdirOpenBtn"),
+  driveMountNotice: document.getElementById("driveMountNotice"),
+  breadcrumbsBar: document.getElementById("breadcrumbsBar"),
+  fileFilterInput: document.getElementById("fileFilterInput"),
+  fileActionBar: document.getElementById("fileActionBar"),
+  fileActionLabel: document.getElementById("fileActionLabel"),
+  fileActionInput: document.getElementById("fileActionInput"),
+  fileActionConfirmBtn: document.getElementById("fileActionConfirmBtn"),
+  fileActionCancelBtn: document.getElementById("fileActionCancelBtn"),
   filesList: document.getElementById("filesList"),
+  filePreviewCard: document.getElementById("filePreviewCard"),
+  filePreviewTitle: document.getElementById("filePreviewTitle"),
+  filePreviewMeta: document.getElementById("filePreviewMeta"),
+  filePreviewCopyBtn: document.getElementById("filePreviewCopyBtn"),
+  filePreviewCloseBtn: document.getElementById("filePreviewCloseBtn"),
+  filePreviewOutput: document.getElementById("filePreviewOutput"),
+  useCurrentDirUploadBtn: document.getElementById("useCurrentDirUploadBtn"),
   driveScanRootInput: document.getElementById("driveScanRootInput"),
   scanDriveBtn: document.getElementById("scanDriveBtn"),
   driveDatasetsList: document.getElementById("driveDatasetsList"),
@@ -534,8 +555,10 @@ function switchTab(target) {
   document.querySelectorAll(".tab-panel").forEach((panel) => {
     panel.classList.toggle("active", panel.id === `tab-${target}`);
   });
-  if (target === "files" && state.connected && els.filesList.children.length === 0) {
-    void browseRemoteDir(state.currentBrowsePath);
+  if (target === "files" && state.connected && !state.hasInitializedBrowse) {
+    state.hasInitializedBrowse = true;
+    const defaultPath = state.status?.drive_mounted ? "/content/drive/MyDrive" : "/content";
+    void browseRemoteDir(defaultPath);
   }
 }
 
@@ -625,7 +648,265 @@ async function scanDrive() {
   }
 }
 
-// ==================== 文件浏览 ====================
+// ==================== Drive / 远端文件管理器 ====================
+
+const ARCHIVE_EXT_RE = /\.(zip|tar|tar\.gz|tgz)$/i;
+const DATASET_EXT_RE = /\.(parquet|csv|tsv|jsonl|json|h5|hdf5|npz|pt|pth|bin|arrow|tfrecord|safetensors)$/i;
+
+function classifyEntry(entry) {
+  if (entry.type === "dir") return "dir";
+  if (ARCHIVE_EXT_RE.test(entry.name)) return "archive";
+  if (DATASET_EXT_RE.test(entry.name)) return "dataset";
+  return "file";
+}
+
+function joinRemotePath(baseDir, name) {
+  const sep = baseDir.includes("\\") && !baseDir.includes("/") ? "\\" : "/";
+  const trimmed = baseDir.replace(/[\\/]+$/, "");
+  return `${trimmed}${sep}${name}`;
+}
+
+function getParentDir(fullPath) {
+  const sep = fullPath.includes("\\") && !fullPath.includes("/") ? "\\" : "/";
+  const cleaned = fullPath.replace(/[\\/]+$/, "");
+  const idx = cleaned.lastIndexOf(sep);
+  if (idx <= 0) return sep === "\\" ? cleaned : "/";
+  return cleaned.slice(0, idx) || (sep === "\\" ? cleaned : "/");
+}
+
+function renderBreadcrumbs(fullPath) {
+  clearChildren(els.breadcrumbsBar);
+  if (!fullPath) return;
+
+  const isWin = fullPath.includes("\\") && !fullPath.includes("/");
+  const sep = isWin ? "\\" : "/";
+  const parts = fullPath.split(/[\\/]+/).filter(Boolean);
+
+  const crumbs = [];
+  if (!isWin && fullPath.startsWith("/")) {
+    crumbs.push({ label: "/", path: "/" });
+    let acc = "";
+    for (const part of parts) {
+      acc += `/${part}`;
+      crumbs.push({ label: part, path: acc });
+    }
+  } else {
+    let acc = "";
+    for (let i = 0; i < parts.length; i += 1) {
+      acc = i === 0 ? `${parts[i]}${sep}` : `${acc.replace(/[\\/]+$/, "")}${sep}${parts[i]}`;
+      crumbs.push({ label: parts[i], path: acc });
+    }
+  }
+
+  crumbs.forEach((crumb, idx) => {
+    if (idx > 0) {
+      const sepSpan = document.createElement("span");
+      sepSpan.className = "crumb-sep";
+      sepSpan.textContent = "›";
+      els.breadcrumbsBar.appendChild(sepSpan);
+    }
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "crumb-btn";
+    btn.textContent = crumb.label;
+    btn.addEventListener("click", () => void browseRemoteDir(crumb.path));
+    els.breadcrumbsBar.appendChild(btn);
+  });
+}
+
+function openFileAction(action) {
+  state.pendingFileAction = action;
+  els.fileActionBar.classList.remove("hidden");
+  if (action.type === "mkdir") {
+    els.fileActionLabel.textContent = `在 ${state.currentBrowsePath} 新建文件夹：`;
+    els.fileActionInput.classList.remove("hidden");
+    els.fileActionInput.value = "";
+    els.fileActionInput.placeholder = "输入新文件夹名称";
+    els.fileActionConfirmBtn.textContent = "创建";
+    els.fileActionConfirmBtn.className = "btn btn-primary btn-xs";
+    els.fileActionInput.focus();
+  } else if (action.type === "rename") {
+    els.fileActionLabel.textContent = `将「${action.entry.name}」重命名为：`;
+    els.fileActionInput.classList.remove("hidden");
+    els.fileActionInput.value = action.entry.name;
+    els.fileActionInput.placeholder = "输入新名称";
+    els.fileActionConfirmBtn.textContent = "确定";
+    els.fileActionConfirmBtn.className = "btn btn-primary btn-xs";
+    els.fileActionInput.focus();
+  } else if (action.type === "delete") {
+    els.fileActionLabel.textContent = `确认删除「${action.entry.path}」？（不可恢复）`;
+    els.fileActionInput.classList.add("hidden");
+    els.fileActionConfirmBtn.textContent = "确认删除";
+    els.fileActionConfirmBtn.className = "btn btn-danger btn-xs";
+  }
+}
+
+function closeFileAction() {
+  state.pendingFileAction = null;
+  els.fileActionBar.classList.add("hidden");
+  els.fileActionInput.value = "";
+}
+
+async function confirmFileAction() {
+  const act = state.pendingFileAction;
+  if (!act) return;
+  els.fileActionConfirmBtn.disabled = true;
+  try {
+    if (act.type === "mkdir") {
+      const name = els.fileActionInput.value.trim();
+      if (!name) throw new Error("请输入文件夹名称");
+      const targetPath = joinRemotePath(state.currentBrowsePath, name);
+      await apiPost("/api/files/mkdir", { remote_path: targetPath });
+      showToast(`已创建文件夹: ${name}`);
+    } else if (act.type === "rename") {
+      const newName = els.fileActionInput.value.trim();
+      if (!newName || newName === act.entry.name) {
+        closeFileAction();
+        return;
+      }
+      const parent = getParentDir(act.entry.path);
+      const newPath = joinRemotePath(parent, newName);
+      await apiPost("/api/files/rename", { old_path: act.entry.path, new_path: newPath });
+      showToast(`已重命名为: ${newName}`);
+    } else if (act.type === "delete") {
+      await apiPost("/api/files/delete", { remote_path: act.entry.path });
+      showToast(`已删除: ${act.entry.name}`);
+    }
+    closeFileAction();
+    await browseRemoteDir(state.currentBrowsePath);
+  } catch (err) {
+    showToast(err.message, "err");
+  } finally {
+    els.fileActionConfirmBtn.disabled = false;
+  }
+}
+
+async function previewRemote(entry) {
+  try {
+    const res = await apiPost("/api/files/preview", { remote_path: entry.path });
+    els.filePreviewCard.classList.remove("hidden");
+    els.filePreviewTitle.textContent = entry.name;
+    if (res.is_binary) {
+      els.filePreviewMeta.textContent = `${formatBytes(res.size_bytes)} · 二进制文件`;
+      els.filePreviewOutput.textContent = "该文件包含二进制内容，请使用下方「下载到本地」或 Python 脚本读取。";
+    } else {
+      const truncNote = res.truncated ? "（仅显示前 64 KB）" : "";
+      els.filePreviewMeta.textContent = `${formatBytes(res.size_bytes)}${truncNote}`;
+      els.filePreviewOutput.textContent = res.content || "(空文件)";
+    }
+  } catch (err) {
+    showToast(err.message, "err");
+  }
+}
+
+function renderFilesList() {
+  clearChildren(els.filesList);
+  const query = state.fileFilterQuery.trim().toLowerCase();
+  const filtered = state.currentBrowseEntries.filter((e) =>
+    !query || e.name.toLowerCase().includes(query)
+  );
+
+  if (filtered.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "muted-text";
+    empty.textContent = state.currentBrowseEntries.length === 0 ? "目录为空" : "没有匹配的文件";
+    els.filesList.appendChild(empty);
+    return;
+  }
+
+  for (const entry of filtered) {
+    const kind = classifyEntry(entry);
+    const item = document.createElement("div");
+    item.className = "file-item";
+
+    const mainBtn = document.createElement("button");
+    mainBtn.type = "button";
+    mainBtn.className = "file-main";
+
+    const nameSpan = document.createElement("span");
+    nameSpan.className = "file-name";
+    const prefix =
+      kind === "dir"
+        ? "[目录] "
+        : kind === "archive"
+        ? "[压缩包] "
+        : kind === "dataset"
+        ? "[数据] "
+        : "[文件] ";
+    nameSpan.textContent = prefix + entry.name;
+
+    const metaSpan = document.createElement("span");
+    metaSpan.className = "file-meta";
+    const dateStr = entry.mtime ? entry.mtime.slice(0, 10) : "";
+    metaSpan.textContent = kind === "dir" ? dateStr || "目录" : `${formatBytes(entry.size)} ${dateStr}`.trim();
+
+    mainBtn.append(nameSpan, metaSpan);
+    mainBtn.addEventListener("click", () => {
+      if (kind === "dir") {
+        void browseRemoteDir(entry.path);
+      } else {
+        els.downloadRemoteInput.value = entry.path;
+        showToast(`已填入下载源路径: ${entry.path}`);
+      }
+    });
+
+    const actions = document.createElement("div");
+    actions.className = "inline-actions";
+
+    if (kind === "dir" || kind === "archive" || kind === "dataset") {
+      const dsBtn = document.createElement("button");
+      dsBtn.type = "button";
+      dsBtn.className = "btn btn-primary btn-xs";
+      dsBtn.textContent = "设为数据集";
+      dsBtn.addEventListener("click", () => {
+        els.datasetDriveInput.value = entry.path;
+        els.datasetModeSelect.value = kind === "archive" ? "extract" : "env_only";
+        switchTab("jobs");
+        showToast(`已绑定数据集 ${entry.name}`);
+      });
+      actions.appendChild(dsBtn);
+    }
+
+    if (kind !== "dir") {
+      const previewBtn = document.createElement("button");
+      previewBtn.type = "button";
+      previewBtn.className = "btn btn-secondary btn-xs";
+      previewBtn.textContent = "预览";
+      previewBtn.addEventListener("click", () => void previewRemote(entry));
+      actions.appendChild(previewBtn);
+    }
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "btn btn-ghost btn-xs";
+    copyBtn.textContent = "复制路径";
+    copyBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(entry.path);
+        showToast(`已复制: ${entry.path}`);
+      } catch {
+        els.downloadRemoteInput.value = entry.path;
+        showToast(`路径已填入下载框: ${entry.path}`);
+      }
+    });
+
+    const renameBtn = document.createElement("button");
+    renameBtn.type = "button";
+    renameBtn.className = "btn btn-ghost btn-xs";
+    renameBtn.textContent = "重命名";
+    renameBtn.addEventListener("click", () => openFileAction({ type: "rename", entry }));
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn btn-danger btn-xs";
+    delBtn.textContent = "删除";
+    delBtn.addEventListener("click", () => openFileAction({ type: "delete", entry }));
+
+    actions.append(copyBtn, renameBtn, delBtn);
+    item.append(mainBtn, actions);
+    els.filesList.appendChild(item);
+  }
+}
 
 async function browseRemoteDir(targetPath) {
   if (!state.connected) {
@@ -633,46 +914,21 @@ async function browseRemoteDir(targetPath) {
     return;
   }
   const reqPath = String(targetPath || "/content").trim() || "/content";
+  if (state.status && state.status.drive_mounted === false && reqPath.startsWith("/content/drive")) {
+    els.driveMountNotice.textContent = "当前 Google Drive 未挂载，可点击上方「/content」浏览本地目录，或在 Colab 单元格授权挂载 Drive。";
+    els.driveMountNotice.classList.remove("hidden");
+  } else {
+    els.driveMountNotice.classList.add("hidden");
+  }
+
   try {
-    const res = await apiPost("/api/files/list", { remote_path: reqPath, max_entries: 200 });
+    const res = await apiPost("/api/files/list", { remote_path: reqPath, max_entries: 300 });
     state.currentBrowsePath = res.remote_path || reqPath;
+    state.currentBrowseEntries = Array.isArray(res.entries) ? res.entries : [];
     els.browsePathInput.value = state.currentBrowsePath;
-    clearChildren(els.filesList);
-
-    const entries = Array.isArray(res.entries) ? res.entries : [];
-    if (entries.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "muted-text";
-      empty.textContent = "目录为空";
-      els.filesList.appendChild(empty);
-      return;
-    }
-
-    for (const entry of entries) {
-      const row = document.createElement("button");
-      row.type = "button";
-      row.className = "file-row";
-
-      const nameSpan = document.createElement("span");
-      nameSpan.className = "file-name";
-      const prefix = entry.type === "dir" ? "[目录] " : "[文件] ";
-      nameSpan.textContent = prefix + entry.name;
-
-      const metaSpan = document.createElement("span");
-      metaSpan.className = "file-meta";
-      metaSpan.textContent = entry.type === "dir" ? "进入" : formatBytes(entry.size);
-
-      row.append(nameSpan, metaSpan);
-      row.addEventListener("click", () => {
-        if (entry.type === "dir") {
-          void browseRemoteDir(entry.path);
-        } else {
-          els.downloadRemoteInput.value = entry.path;
-          showToast(`已填入下载源路径: ${entry.path}`);
-        }
-      });
-      els.filesList.appendChild(row);
-    }
+    closeFileAction();
+    renderBreadcrumbs(state.currentBrowsePath);
+    renderFilesList();
   } catch (err) {
     showToast(err.message, "err");
   }
@@ -856,10 +1112,52 @@ els.browseGoBtn.addEventListener("click", () => {
   void browseRemoteDir(els.browsePathInput.value);
 });
 
+els.browseRefreshBtn.addEventListener("click", () => {
+  void browseRemoteDir(state.currentBrowsePath);
+});
+
+els.mkdirOpenBtn.addEventListener("click", () => {
+  if (!state.connected) {
+    showToast("请先连接 Colab", "err");
+    return;
+  }
+  openFileAction({ type: "mkdir" });
+});
+
+els.fileActionConfirmBtn.addEventListener("click", () => {
+  void confirmFileAction();
+});
+
+els.fileActionCancelBtn.addEventListener("click", () => {
+  closeFileAction();
+});
+
+els.fileFilterInput.addEventListener("input", () => {
+  state.fileFilterQuery = els.fileFilterInput.value;
+  renderFilesList();
+});
+
+els.filePreviewCloseBtn.addEventListener("click", () => {
+  els.filePreviewCard.classList.add("hidden");
+});
+
+els.filePreviewCopyBtn.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(els.filePreviewOutput.textContent || "");
+    showToast("文件内容已复制");
+  } catch {
+    showToast("当前环境限制剪贴板写入，请手动选中复制", "err");
+  }
+});
+
+els.useCurrentDirUploadBtn.addEventListener("click", () => {
+  els.uploadRemoteInput.value = state.currentBrowsePath || "/content";
+  showToast(`上传目标已设为 ${els.uploadRemoteInput.value}`);
+});
+
 els.parentDirBtn.addEventListener("click", () => {
-  const cur = (state.currentBrowsePath || "/content").replace(/\/+$/, "");
-  const parent = cur.includes("/") ? cur.slice(0, cur.lastIndexOf("/")) || "/" : "/";
-  void browseRemoteDir(parent);
+  const cur = (state.currentBrowsePath || "/content").replace(/[\\/]+$/, "");
+  void browseRemoteDir(getParentDir(cur));
 });
 
 document.querySelectorAll(".quick-dir-btn").forEach((btn) => {

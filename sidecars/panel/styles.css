@@ -635,30 +635,81 @@ textarea:focus {
 .file-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  max-height: 280px;
+  gap: 5px;
+  max-height: 340px;
   overflow-y: auto;
 }
 
-.file-row {
+.breadcrumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  font-size: 11.5px;
+}
+
+.crumb-btn {
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.crumb-btn:hover {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
+.crumb-sep {
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.inline-action-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--brand);
+  background: color-mix(in srgb, var(--brand) 8%, var(--bg-page));
+}
+
+.file-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 5px 8px;
-  border-radius: 6px;
+  padding: 6px 8px;
+  border-radius: 7px;
   border: 1px solid var(--border-color);
   background: var(--bg-page);
-  cursor: pointer;
-  text-align: left;
+  flex-wrap: wrap;
+}
+
+.file-item:hover {
+  border-color: var(--brand);
+  background: var(--bg-subtle);
+}
+
+.file-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 140px;
+  flex: 1;
+  background: transparent;
+  border: 0;
+  padding: 0;
   color: var(--text-primary);
   font-family: inherit;
   font-size: 12px;
-}
-
-.file-row:hover {
-  border-color: var(--brand);
-  background: var(--bg-subtle);
+  text-align: left;
+  cursor: pointer;
 }
 
 .file-name {

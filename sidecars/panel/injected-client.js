@@ -30,7 +30,11 @@
     logFollow: true,
     selectedJobId: null,
     logOffset: -1,
-    currentBrowsePath: '/content',
+    currentBrowsePath: '/content/drive/MyDrive',
+    currentBrowseEntries: [],
+    fileFilterQuery: '',
+    hasInitializedBrowse: false,
+    pendingFileAction: null,
     initializedTab: false,
     destroyed: false,
   };
@@ -597,13 +601,31 @@
           scrollbar-width: thin; scrollbar-color: #4b5563 #111216;
         }
         .path-bar { display: flex; gap: 6px; align-items: center; }
-        .file-list { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow-y: auto; }
-        .file-row {
-          display: flex; align-items: center; justify-content: space-between; gap: 8px;
-          padding: 5px 8px; border-radius: 7px; border: 1px solid var(--sd-border);
-          background: var(--sd-bg); color: var(--sd-fg); font-size: 11.5px; cursor: pointer; font-family: inherit;
+        .breadcrumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; font-size: 11px; }
+        .crumb-btn {
+          padding: 2px 6px; border-radius: 5px; border: 1px solid transparent;
+          background: var(--sd-bg); color: var(--sd-fg); font-size: 11px; cursor: pointer; font-family: inherit;
         }
-        .file-row:hover { border-color: var(--sd-accent); background: var(--sd-card-hover); }
+        .crumb-btn:hover { border-color: var(--sd-accent); color: var(--sd-accent); }
+        .crumb-sep { color: var(--sd-muted); user-select: none; }
+        .inline-action-bar {
+          display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 8px;
+          border: 1px solid var(--sd-accent); background: color-mix(in srgb, var(--sd-accent) 9%, var(--sd-bg));
+        }
+        .file-list { display: flex; flex-direction: column; gap: 5px; max-height: 280px; overflow-y: auto; }
+        .file-item {
+          display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+          padding: 5px 8px; border-radius: 7px; border: 1px solid var(--sd-border);
+          background: var(--sd-bg); color: var(--sd-fg); font-size: 11.5px;
+        }
+        .file-item:hover { border-color: var(--sd-accent); background: var(--sd-card-hover); }
+        .file-main {
+          display: flex; align-items: center; gap: 6px; flex: 1; min-width: 140px;
+          border: 0; background: transparent; padding: 0; color: var(--sd-fg);
+          font-size: 11.5px; cursor: pointer; font-family: inherit; text-align: left;
+        }
+        .file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .file-meta { font-size: 10.5px; color: var(--sd-muted); flex-shrink: 0; }
         .alert-err {
           padding: 7px 10px; border-radius: 8px; border: 1px solid rgba(239, 68, 68, 0.55);
           background: rgba(239, 68, 68, 0.08); color: #ef4444; font-size: 11.5px; word-break: break-word;
@@ -639,7 +661,7 @@
 
           <div class="tabs" id="cr-tabs">
             <button type="button" class="tab active" data-tab="jobs">训练任务</button>
-            <button type="button" class="tab" data-tab="files">文件同步</button>
+            <button type="button" class="tab" data-tab="files">Drive 文件</button>
             <button type="button" class="tab" data-tab="exec">快捷终端</button>
             <button type="button" class="tab" data-tab="connect">连接设置</button>
           </div>
@@ -734,21 +756,59 @@
             </div>
           </div>
 
-          <!-- Tab 2: 文件同步 -->
+          <!-- Tab 2: Drive 文件管理器 -->
           <div class="tab-panel" id="panel-files">
             <div class="card">
               <div class="card-head">
-                <span class="card-title">Google Drive 数据集扫描与准备</span>
-                <button type="button" class="act-btn primary sm" id="cr-drive-scan-btn">扫描 Drive 数据集</button>
+                <span class="card-title">Google Drive / 远端文件管理器</span>
+                <div class="btn-row">
+                  <button type="button" class="act-btn sm quick-dir" data-path="/content/drive/MyDrive">MyDrive</button>
+                  <button type="button" class="act-btn sm quick-dir" data-path="/content">/content</button>
+                  <button type="button" class="act-btn sm quick-dir" data-path="/content/data">/content/data</button>
+                  <button type="button" class="act-btn sm" id="cr-mkdir-open-btn">新建文件夹</button>
+                  <button type="button" class="act-btn sm" id="cr-dir-refresh">刷新</button>
+                </div>
               </div>
+              <div class="muted hidden" id="cr-drive-notice"></div>
+              <div class="breadcrumbs" id="cr-breadcrumbs"></div>
               <div class="path-bar">
-                <input class="input-box" id="cr-drive-root" type="text" value="/content/drive/MyDrive" />
+                <button type="button" class="act-btn sm" id="cr-dir-parent">上级</button>
+                <input class="input-box" id="cr-dir-input" type="text" value="/content/drive/MyDrive" />
+                <button type="button" class="act-btn sm" id="cr-dir-go">进入</button>
               </div>
-              <div class="file-list" id="cr-drive-list"></div>
+              <div class="field">
+                <input class="input-box" id="cr-file-filter" type="text" placeholder="筛选当前目录文件名..." />
+              </div>
+              <div class="inline-action-bar hidden" id="cr-file-action-bar">
+                <span class="muted" id="cr-file-action-label"></span>
+                <input class="input-box hidden" id="cr-file-action-input" type="text" placeholder="输入名称" />
+                <div class="btn-row">
+                  <button type="button" class="act-btn primary sm" id="cr-file-action-confirm">确认</button>
+                  <button type="button" class="act-btn sm" id="cr-file-action-cancel">取消</button>
+                </div>
+              </div>
+              <div class="file-list" id="cr-files-list"></div>
+            </div>
+
+            <div class="card hidden" id="cr-preview-card">
+              <div class="card-head">
+                <div>
+                  <span class="card-title" id="cr-preview-title">文件预览</span>
+                  <span class="muted" id="cr-preview-meta"></span>
+                </div>
+                <div class="btn-row">
+                  <button type="button" class="act-btn sm" id="cr-preview-copy">复制内容</button>
+                  <button type="button" class="act-btn sm" id="cr-preview-close">关闭</button>
+                </div>
+              </div>
+              <pre class="terminal" id="cr-preview-output"></pre>
             </div>
 
             <form class="card" id="cr-upload-form">
-              <span class="card-title">上传本地文件 / 目录到 Colab</span>
+              <div class="card-head">
+                <span class="card-title">上传本地文件 / 目录到 Colab</span>
+                <button type="button" class="act-btn sm" id="cr-up-use-cur">填入当前目录</button>
+              </div>
               <div class="grid-2">
                 <div class="field">
                   <label>本地路径</label>
@@ -787,18 +847,13 @@
 
             <div class="card">
               <div class="card-head">
-                <span class="card-title">远端文件浏览</span>
-                <div class="btn-row">
-                  <button type="button" class="act-btn sm quick-dir" data-path="/content">/content</button>
-                  <button type="button" class="act-btn sm quick-dir" data-path="/content/drive/MyDrive">Drive</button>
-                </div>
+                <span class="card-title">Google Drive 数据集快速扫描</span>
+                <button type="button" class="act-btn sm" id="cr-drive-scan-btn">扫描数据集</button>
               </div>
               <div class="path-bar">
-                <button type="button" class="act-btn sm" id="cr-dir-parent">上级</button>
-                <input class="input-box" id="cr-dir-input" type="text" value="/content" />
-                <button type="button" class="act-btn sm" id="cr-dir-go">进入</button>
+                <input class="input-box" id="cr-drive-root" type="text" value="/content/drive/MyDrive" />
               </div>
-              <div class="file-list" id="cr-files-list"></div>
+              <div class="file-list" id="cr-drive-list"></div>
             </div>
           </div>
 
@@ -1152,10 +1207,48 @@
       void browseRemoteDir($('cr-dir-input').value);
     });
 
+    $('cr-dir-refresh').addEventListener('click', () => {
+      void browseRemoteDir(state.currentBrowsePath);
+    });
+
+    $('cr-mkdir-open-btn').addEventListener('click', () => {
+      if (!state.connected) {
+        showToast('请先连接 Colab', true);
+        return;
+      }
+      openFileAction({ type: 'mkdir' });
+    });
+
+    $('cr-file-action-confirm').addEventListener('click', () => {
+      void confirmFileAction();
+    });
+
+    $('cr-file-action-cancel').addEventListener('click', () => {
+      closeFileAction();
+    });
+
+    $('cr-file-filter').addEventListener('input', () => {
+      state.fileFilterQuery = $('cr-file-filter').value;
+      renderFilesList();
+    });
+
+    $('cr-preview-close').addEventListener('click', () => {
+      $('cr-preview-card').classList.add('hidden');
+    });
+
+    $('cr-preview-copy').addEventListener('click', async () => {
+      const ok = await copyToClipboard($('cr-preview-output').textContent || '');
+      showToast(ok ? '文件内容已复制' : '复制失败', !ok);
+    });
+
+    $('cr-up-use-cur').addEventListener('click', () => {
+      $('cr-up-remote').value = state.currentBrowsePath || '/content';
+      showToast(`上传目标已设为 ${$('cr-up-remote').value}`);
+    });
+
     $('cr-dir-parent').addEventListener('click', () => {
-      const cur = (state.currentBrowsePath || '/content').replace(/\/+$/, '');
-      const parent = cur.includes('/') ? cur.slice(0, cur.lastIndexOf('/')) || '/' : '/';
-      void browseRemoteDir(parent);
+      const cur = (state.currentBrowsePath || '/content').replace(/[\\/]+$/, '');
+      void browseRemoteDir(getParentDir(cur));
     });
 
     shadowRoot.querySelectorAll('.quick-dir').forEach((b) => {
@@ -1202,8 +1295,10 @@
     shadowRoot.querySelectorAll('.tab-panel').forEach((panel) => {
       panel.classList.toggle('active', panel.id === `panel-${tabName}`);
     });
-    if (tabName === 'files' && state.connected && shadowRoot.getElementById('cr-files-list').children.length === 0) {
-      void browseRemoteDir(state.currentBrowsePath);
+    if (tabName === 'files' && state.connected && !state.hasInitializedBrowse) {
+      state.hasInitializedBrowse = true;
+      const defaultPath = state.status?.drive_mounted ? '/content/drive/MyDrive' : '/content';
+      void browseRemoteDir(defaultPath);
     }
   }
 
@@ -1519,49 +1614,298 @@
     }
   }
 
+  const ARCHIVE_EXT_RE = /\.(zip|tar|tar\.gz|tgz)$/i;
+  const DATASET_EXT_RE = /\.(parquet|csv|tsv|jsonl|json|h5|hdf5|npz|pt|pth|bin|arrow|tfrecord|safetensors)$/i;
+
+  function classifyEntry(entry) {
+    if (entry.type === 'dir') return 'dir';
+    if (ARCHIVE_EXT_RE.test(entry.name)) return 'archive';
+    if (DATASET_EXT_RE.test(entry.name)) return 'dataset';
+    return 'file';
+  }
+
+  function joinRemotePath(baseDir, name) {
+    const sep = baseDir.includes('\\') && !baseDir.includes('/') ? '\\' : '/';
+    return `${baseDir.replace(/[\\/]+$/, '')}${sep}${name}`;
+  }
+
+  function getParentDir(fullPath) {
+    const sep = fullPath.includes('\\') && !fullPath.includes('/') ? '\\' : '/';
+    const cleaned = fullPath.replace(/[\\/]+$/, '');
+    const idx = cleaned.lastIndexOf(sep);
+    if (idx <= 0) return sep === '\\' ? cleaned : '/';
+    return cleaned.slice(0, idx) || (sep === '\\' ? cleaned : '/');
+  }
+
+  function renderBreadcrumbs(fullPath) {
+    if (!shadowRoot) return;
+    const bar = shadowRoot.getElementById('cr-breadcrumbs');
+    clearChildren(bar);
+    if (!fullPath) return;
+
+    const isWin = fullPath.includes('\\') && !fullPath.includes('/');
+    const sep = isWin ? '\\' : '/';
+    const parts = fullPath.split(/[\\/]+/).filter(Boolean);
+    const crumbs = [];
+
+    if (!isWin && fullPath.startsWith('/')) {
+      crumbs.push({ label: '/', path: '/' });
+      let acc = '';
+      for (const part of parts) {
+        acc += `/${part}`;
+        crumbs.push({ label: part, path: acc });
+      }
+    } else {
+      let acc = '';
+      for (let i = 0; i < parts.length; i += 1) {
+        acc = i === 0 ? `${parts[i]}${sep}` : `${acc.replace(/[\\/]+$/, '')}${sep}${parts[i]}`;
+        crumbs.push({ label: parts[i], path: acc });
+      }
+    }
+
+    crumbs.forEach((crumb, idx) => {
+      if (idx > 0) {
+        const sepSpan = document.createElement('span');
+        sepSpan.className = 'crumb-sep';
+        sepSpan.textContent = '›';
+        bar.appendChild(sepSpan);
+      }
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'crumb-btn';
+      btn.textContent = crumb.label;
+      btn.addEventListener('click', () => void browseRemoteDir(crumb.path));
+      bar.appendChild(btn);
+    });
+  }
+
+  function openFileAction(action) {
+    if (!shadowRoot) return;
+    state.pendingFileAction = action;
+    const bar = shadowRoot.getElementById('cr-file-action-bar');
+    const label = shadowRoot.getElementById('cr-file-action-label');
+    const input = shadowRoot.getElementById('cr-file-action-input');
+    const confirmBtn = shadowRoot.getElementById('cr-file-action-confirm');
+    bar.classList.remove('hidden');
+
+    if (action.type === 'mkdir') {
+      label.textContent = `在 ${state.currentBrowsePath} 新建文件夹：`;
+      input.classList.remove('hidden');
+      input.value = '';
+      input.placeholder = '输入新文件夹名称';
+      confirmBtn.textContent = '创建';
+      confirmBtn.className = 'act-btn primary sm';
+      input.focus();
+    } else if (action.type === 'rename') {
+      label.textContent = `将「${action.entry.name}」重命名为：`;
+      input.classList.remove('hidden');
+      input.value = action.entry.name;
+      input.placeholder = '输入新名称';
+      confirmBtn.textContent = '确定';
+      confirmBtn.className = 'act-btn primary sm';
+      input.focus();
+    } else if (action.type === 'delete') {
+      label.textContent = `确认删除「${action.entry.path}」？（不可恢复）`;
+      input.classList.add('hidden');
+      confirmBtn.textContent = '确认删除';
+      confirmBtn.className = 'act-btn danger sm';
+    }
+  }
+
+  function closeFileAction() {
+    if (!shadowRoot) return;
+    state.pendingFileAction = null;
+    shadowRoot.getElementById('cr-file-action-bar').classList.add('hidden');
+    shadowRoot.getElementById('cr-file-action-input').value = '';
+  }
+
+  async function confirmFileAction() {
+    if (!shadowRoot || !state.pendingFileAction) return;
+    const act = state.pendingFileAction;
+    const input = shadowRoot.getElementById('cr-file-action-input');
+    const confirmBtn = shadowRoot.getElementById('cr-file-action-confirm');
+    confirmBtn.disabled = true;
+    try {
+      if (act.type === 'mkdir') {
+        const name = input.value.trim();
+        if (!name) throw new Error('请输入文件夹名称');
+        await callBridge('mkdir', { remote_path: joinRemotePath(state.currentBrowsePath, name) });
+        showToast(`已创建文件夹: ${name}`);
+      } else if (act.type === 'rename') {
+        const newName = input.value.trim();
+        if (!newName || newName === act.entry.name) {
+          closeFileAction();
+          return;
+        }
+        const newPath = joinRemotePath(getParentDir(act.entry.path), newName);
+        await callBridge('rename', { old_path: act.entry.path, new_path: newPath });
+        showToast(`已重命名为: ${newName}`);
+      } else if (act.type === 'delete') {
+        await callBridge('deleteFile', { remote_path: act.entry.path });
+        showToast(`已删除: ${act.entry.name}`);
+      }
+      closeFileAction();
+      await browseRemoteDir(state.currentBrowsePath);
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      confirmBtn.disabled = false;
+    }
+  }
+
+  async function previewRemote(entry) {
+    if (!shadowRoot) return;
+    try {
+      const res = await callBridge('previewFile', { remote_path: entry.path });
+      shadowRoot.getElementById('cr-preview-card').classList.remove('hidden');
+      shadowRoot.getElementById('cr-preview-title').textContent = entry.name;
+      const metaEl = shadowRoot.getElementById('cr-preview-meta');
+      const outEl = shadowRoot.getElementById('cr-preview-output');
+      if (res.is_binary) {
+        metaEl.textContent = `${formatBytes(res.size_bytes)} · 二进制文件`;
+        outEl.textContent = '该文件包含二进制内容，请使用下方「下载到本地」或 Python 脚本读取。';
+      } else {
+        const truncNote = res.truncated ? '（仅显示前 64 KB）' : '';
+        metaEl.textContent = `${formatBytes(res.size_bytes)}${truncNote}`;
+        outEl.textContent = res.content || '(空文件)';
+      }
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  function renderFilesList() {
+    if (!shadowRoot) return;
+    const listEl = shadowRoot.getElementById('cr-files-list');
+    clearChildren(listEl);
+    const query = state.fileFilterQuery.trim().toLowerCase();
+    const filtered = state.currentBrowseEntries.filter((e) => !query || e.name.toLowerCase().includes(query));
+
+    if (filtered.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'muted';
+      empty.textContent = state.currentBrowseEntries.length === 0 ? '目录为空' : '没有匹配的文件';
+      listEl.appendChild(empty);
+      return;
+    }
+
+    for (const entry of filtered) {
+      const kind = classifyEntry(entry);
+      const item = document.createElement('div');
+      item.className = 'file-item';
+
+      const mainBtn = document.createElement('button');
+      mainBtn.type = 'button';
+      mainBtn.className = 'file-main';
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'file-name';
+      const prefix =
+        kind === 'dir'
+          ? '[目录] '
+          : kind === 'archive'
+          ? '[压缩包] '
+          : kind === 'dataset'
+          ? '[数据] '
+          : '[文件] ';
+      nameSpan.textContent = prefix + entry.name;
+
+      const metaSpan = document.createElement('span');
+      metaSpan.className = 'file-meta';
+      const dateStr = entry.mtime ? entry.mtime.slice(0, 10) : '';
+      metaSpan.textContent = kind === 'dir' ? dateStr || '目录' : `${formatBytes(entry.size)} ${dateStr}`.trim();
+
+      mainBtn.append(nameSpan, metaSpan);
+      mainBtn.addEventListener('click', () => {
+        if (kind === 'dir') {
+          void browseRemoteDir(entry.path);
+        } else {
+          shadowRoot.getElementById('cr-dl-remote').value = entry.path;
+          showToast(`已填入下载路径: ${entry.path}`);
+        }
+      });
+
+      const btns = document.createElement('div');
+      btns.className = 'btn-row';
+
+      if (kind === 'dir' || kind === 'archive' || kind === 'dataset') {
+        const dsBtn = document.createElement('button');
+        dsBtn.type = 'button';
+        dsBtn.className = 'act-btn primary sm';
+        dsBtn.textContent = '设为数据集';
+        dsBtn.addEventListener('click', () => {
+          shadowRoot.getElementById('cr-ds-drive').value = entry.path;
+          shadowRoot.getElementById('cr-ds-mode').value = kind === 'archive' ? 'extract' : 'env_only';
+          switchTab('jobs');
+          showToast(`已绑定数据集 ${entry.name}`);
+        });
+        btns.appendChild(dsBtn);
+      }
+
+      if (kind !== 'dir') {
+        const pvBtn = document.createElement('button');
+        pvBtn.type = 'button';
+        pvBtn.className = 'act-btn sm';
+        pvBtn.textContent = '预览';
+        pvBtn.addEventListener('click', () => void previewRemote(entry));
+        btns.appendChild(pvBtn);
+      }
+
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'act-btn sm';
+      copyBtn.textContent = '复制路径';
+      copyBtn.addEventListener('click', async () => {
+        const ok = await copyToClipboard(entry.path);
+        if (ok) showToast(`已复制: ${entry.path}`);
+        else {
+          shadowRoot.getElementById('cr-dl-remote').value = entry.path;
+          showToast(`路径已填入下载框: ${entry.path}`);
+        }
+      });
+
+      const renameBtn = document.createElement('button');
+      renameBtn.type = 'button';
+      renameBtn.className = 'act-btn sm';
+      renameBtn.textContent = '重命名';
+      renameBtn.addEventListener('click', () => openFileAction({ type: 'rename', entry }));
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'act-btn danger sm';
+      delBtn.textContent = '删除';
+      delBtn.addEventListener('click', () => openFileAction({ type: 'delete', entry }));
+
+      btns.append(copyBtn, renameBtn, delBtn);
+      item.append(mainBtn, btns);
+      listEl.appendChild(item);
+    }
+  }
+
   async function browseRemoteDir(targetPath) {
     if (!state.connected) {
       showToast('请先连接 Colab', true);
       return;
     }
     const reqPath = String(targetPath || '/content').trim() || '/content';
+    if (shadowRoot) {
+      const notice = shadowRoot.getElementById('cr-drive-notice');
+      if (state.status && state.status.drive_mounted === false && reqPath.startsWith('/content/drive')) {
+        notice.textContent = '当前 Google Drive 未挂载，可点击上方「/content」浏览本地目录，或在 Colab 单元格授权挂载 Drive。';
+        notice.classList.remove('hidden');
+      } else {
+        notice.classList.add('hidden');
+      }
+    }
+
     try {
-      const res = await callBridge('listFiles', { remote_path: reqPath, max_entries: 200 });
+      const res = await callBridge('listFiles', { remote_path: reqPath, max_entries: 300 });
       state.currentBrowsePath = res.remote_path || reqPath;
+      state.currentBrowseEntries = Array.isArray(res.entries) ? res.entries : [];
       if (!shadowRoot) return;
       shadowRoot.getElementById('cr-dir-input').value = state.currentBrowsePath;
-      const listEl = shadowRoot.getElementById('cr-files-list');
-      clearChildren(listEl);
-
-      const entries = Array.isArray(res.entries) ? res.entries : [];
-      if (entries.length === 0) {
-        const empty = document.createElement('div');
-        empty.className = 'muted';
-        empty.textContent = '目录为空';
-        listEl.appendChild(empty);
-        return;
-      }
-
-      for (const entry of entries) {
-        const row = document.createElement('button');
-        row.type = 'button';
-        row.className = 'file-row';
-        const left = document.createElement('span');
-        left.textContent = (entry.type === 'dir' ? '[目录] ' : '[文件] ') + entry.name;
-        const right = document.createElement('span');
-        right.className = 'muted';
-        right.textContent = entry.type === 'dir' ? '进入' : formatBytes(entry.size);
-        row.append(left, right);
-        row.addEventListener('click', () => {
-          if (entry.type === 'dir') {
-            void browseRemoteDir(entry.path);
-          } else {
-            shadowRoot.getElementById('cr-dl-remote').value = entry.path;
-            showToast(`已填入下载路径: ${entry.path}`);
-          }
-        });
-        listEl.appendChild(row);
-      }
+      closeFileAction();
+      renderBreadcrumbs(state.currentBrowsePath);
+      renderFilesList();
     } catch (err) {
       showToast(err.message, true);
     }
